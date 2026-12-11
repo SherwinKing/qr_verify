@@ -2,9 +2,10 @@
 	admin off
 }
 
-a.lattafa.com {
+a-lattafa.net {
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:8000
+
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
@@ -13,11 +14,25 @@ a.lattafa.com {
 	}
 }
 
-verify.lattafa.com {
+verify-lattafa.net {
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:8000
+
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+}
+
+# Keep old IP-generated test QR codes working during the transition.
+http://121.43.32.57 {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8000
+
+	header {
+		Strict-Transport-Security "max-age=0"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "no-referrer"
 		-Server

@@ -10,8 +10,8 @@ from urllib.parse import urlparse
 class AppConfig:
     db_path: str
     public_key: bytes
-    print_base_url: str = "https://a.lattafa.com"
-    verify_base_url: str = "https://verify.lattafa.com"
+    print_base_url: str = "https://a-lattafa.net"
+    verify_base_url: str = "https://verify-lattafa.net"
     products_path: str | None = None
     strong_repeat_threshold: int = 3
 
@@ -24,8 +24,8 @@ class AppConfig:
         return cls(
             db_path=os.environ.get("QR_VERIFY_DB", "data/qr_verify.sqlite3"),
             public_key=public_key_path.read_bytes(),
-            print_base_url=os.environ.get("QR_VERIFY_PRINT_BASE_URL", "https://a.lattafa.com").rstrip("/"),
-            verify_base_url=os.environ.get("QR_VERIFY_VERIFY_BASE_URL", "https://verify.lattafa.com").rstrip("/"),
+            print_base_url=os.environ.get("QR_VERIFY_PRINT_BASE_URL", "https://a-lattafa.net").rstrip("/"),
+            verify_base_url=os.environ.get("QR_VERIFY_VERIFY_BASE_URL", "https://verify-lattafa.net").rstrip("/"),
             products_path=products_path,
             strong_repeat_threshold=int(os.environ.get("QR_VERIFY_STRONG_REPEAT_THRESHOLD", "3")),
         )

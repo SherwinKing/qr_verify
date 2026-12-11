@@ -65,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     gen = commands.add_parser("generate", help="generate signed URLs for printing")
     gen.add_argument("--private-key", required=True)
-    gen.add_argument("--public-base-url", default="https://a.lattafa.com")
+    gen.add_argument("--public-base-url", default="https://a-lattafa.net")
     gen.add_argument("--product-id", required=True, type=int)
     gen.add_argument("--batch-id", required=True, type=int)
     gen.add_argument("--quantity", required=True, type=int)

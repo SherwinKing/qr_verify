@@ -76,17 +76,17 @@ This is acceptable for a modern QR code and remains easy to scan from packaging.
 The code can follow the common two-domain pattern:
 
 ```text
-printed URL:      https://a.lattafa.com/v/{token}
-302 redirect to:  https://verify.lattafa.com/v/{token}
-verification app: https://verify.lattafa.com/v/{token}
+printed URL:      https://a-lattafa.net/v/{token}
+302 redirect to:  https://verify-lattafa.net/v/{token}
+verification app: https://verify-lattafa.net/v/{token}
 ```
 
 This separates the permanent print URL from the verification implementation. The app receives the same token
-path on both hostnames. If the verification host changes later, only the redirect target on `a.lattafa.com`
-has to change. The `a.lattafa.com` hostname and its DNS remain a long-term dependency for printed packaging.
+path on both hostnames. If the verification host changes later, only the redirect target on `a-lattafa.net`
+has to change. The `a-lattafa.net` hostname and its DNS remain a long-term dependency for printed packaging.
 
 The server determines redirect behavior by comparing the request `Host` header with `QR_VERIFY_PRINT_BASE_URL`.
-Requests arriving directly on `verify.lattafa.com` are processed without another redirect.
+Requests arriving directly on `verify-lattafa.net` are processed without another redirect.
 
 For temporary IP-only deployment, both configured base URLs are the local loopback URL and the printed QR uses
 `http://<ECS_PUBLIC_IP>/v/{token}`. Caddy reverse-proxies that request to the Python service. This avoids HTTPS

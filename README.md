@@ -10,7 +10,7 @@ python3 -m unittest discover -s tests
 python3 -m qr_verify generate \
   --private-key examples/private.key \
   --product-id 42 --batch-id 1 --quantity 3 \
-  --public-base-url https://a.lattafa.com \
+  --public-base-url https://a-lattafa.net \
   --output /tmp/sample.csv
 QR_VERIFY_DB=/tmp/qr-test.sqlite3 \
 QR_VERIFY_PRODUCTS=examples/products.json \
