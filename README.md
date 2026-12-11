@@ -103,6 +103,8 @@ pm2 save
 
 Keep the private key off the web app host, or protect it if generation must also run there.
 
+Production rollout and print-vendor handoff notes are in [`docs/PRODUCTION.md`](docs/PRODUCTION.md).
+
 ### Simple QR generation
 
 From the repository root, generate 10 codes with the test key:
