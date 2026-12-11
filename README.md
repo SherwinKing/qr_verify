@@ -102,3 +102,25 @@ pm2 save
 ```
 
 Keep the private key off the web app host, or protect it if generation must also run there.
+
+### Simple QR generation
+
+From the repository root, generate 10 codes with the test key:
+
+```bash
+./scripts/generate-qr.sh
+```
+
+Generate 100 codes in batch `20261211`:
+
+```bash
+./scripts/generate-qr.sh 100 20261211
+```
+
+Defaults are `quantity=10`, `batch-id=today`, and `product-id=42`. To use another key or domain:
+
+```bash
+QR_PRIVATE_KEY=/secure/path/private.key \
+QR_PUBLIC_BASE_URL=https://a-lattafa.net \
+./scripts/generate-qr.sh 1000 2027001 42
+```
