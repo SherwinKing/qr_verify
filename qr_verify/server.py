@@ -95,10 +95,10 @@ class AppHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        del query
+        show_loader = "_boot" not in query
         data = tokens.verify_token(self.config.public_key, token)
         if data is None:
-            self.render_result(token, False, None, None, 0, False, loader=True)
+            self.render_result(token, False, None, None, 0, False, loader=show_loader)
             return
 
         products = self.config.products()
@@ -113,12 +113,12 @@ class AppHandler(BaseHTTPRequestHandler):
         try:
             database.migrate()
             if database.is_revoked(hashed):
-                self.render_result(token, False, product, data.batch_id, 0, False, revoked=True, loader=True)
+                self.render_result(token, False, product, data.batch_id, 0, False, revoked=True, loader=show_loader)
                 return
             scan = database.record_scan(hashed, data.product_id, data.batch_id)
         except Exception:
             raise
-        self.render_result(token, True, product, data.batch_id, scan.scan_count, scan.is_first_scan, loader=True)
+        self.render_result(token, True, product, data.batch_id, scan.scan_count, scan.is_first_scan, loader=show_loader)
 
     def choose_language(self, query_lang: str | None) -> str:
         if query_lang in {"en", "ar"}:
@@ -169,12 +169,12 @@ button {{ font:inherit; padding:.7rem 1rem; border-radius:.6rem; border:0; backg
             return
 
         verify_host = escape(urlparse(self.config.verify_base_url).netloc)
+        serial = hashlib.sha256(token.encode("ascii")).hexdigest()[:8].upper()
         gif_url = escape(os.environ.get(
             "QR_AUTHENTICITY_GIF_URL",
             "https://lattafa.com/wp-content/uploads/2024/11/LattafaLabel.gif",
         ))
         if first:
-            serial = hashlib.sha256(token.encode("ascii")).hexdigest()[:8].upper()
             title = "Lattafa Authenticity Verification"
             displayed_count = 0
             body = f"""<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="w-full max-w-2xl animate-fade-in-up"><div class="verify-module__kO3P6W__container shadow-lg rounded-lg overflow-hidden"><div class="bg-gray-50 p-6"><h1 class="verify-module__kO3P6W__mainTitle">As Unique As You Are</h1><p class="verify-module__kO3P6W__subTitle">Welcome to the Lattafa community,<br>Dubai’s leading premium luxury perfumery.</p></div><hr class="verify-module__kO3P6W__divider"><div class="p-6"><div class="mb-6"><img alt="Authenticity Animation" class="authenticity-gif" src="{gif_url}"></div><div class="bg-green-50 border border-green-200 p-4 rounded-lg mb-6"><h2 class="text-2xl font-bold text-green-700">✅ This Product is Authentic.</h2><div class="mt-3 space-y-1"><p class="text-green-600 text-sm">Scan Count: <strong>{displayed_count}</strong> (Safe)</p><p class="text-gray-700 text-sm">Serial Number: <span class="font-mono font-bold tracking-wide">{serial}</span></p></div></div><div class="verify-module__kO3P6W__urlNote">Please Verify URL. It should be : <strong>{verify_host}</strong></div></div><div class="p-4 bg-gray-50 text-sm text-gray-500"><p>Find out more about authenticity</p><p class="mt-1">Questions? <strong><a href="mailto:social@lattafa.com" class="text-blue-600 hover:underline">Contact Us</a></strong></p></div></div></div></div>"""
