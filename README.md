@@ -3,6 +3,16 @@
 Small, low-storage product verification service. Codes are Ed25519-signed URLs and are not stored until the
 first successful consumer scan.
 
+## Windows 本地生成印刷文件
+
+用新版 Edge 或 Chrome 打开 [windows-generator.html](windows-generator.html)，无需安装 Python，可以离线使用。
+
+1. 点击“打开客户密钥总目录”，每次选择同一专用文件夹。列表从磁盘读取。新增客户时输入名称并点击“为新客户生成密钥对”。已有同名目录会阻止再次生成。
+2. 每个客户对应 `总目录/客户名称/private.key` 和 `public.key`。将客户名称和对应公钥交给验码服务管理员，私钥只留在签发电脑。沿用旧版密钥时，把原有两份文件一起放到所属客户的子目录，再打开总目录。
+3. 在列表中点选客户，核对印刷网址、产品 ID 和批次号。选择“印刷 CSV”可一次生成 1 至 10,000 条网址，印厂按 `Verification URL` 列制码。选择“二维码图片 SVG”可一次生成 1 至 10 张，每张均可预览和下载。再次点击生成会签发新码。
+
+网页沿用当前 `/v/<token>` 及 v1 签名格式，客户通过签发公钥区分。客户停用状态由验码服务器管理。
+
 ## Local test
 
 ```bash
