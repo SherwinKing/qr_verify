@@ -47,7 +47,7 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_html(200, "<h1>ok</h1>", "text/plain")
             return
         if len(parts) == 2 and parts[0] == "v":
-            self.handle_verification(parts[1], parsed.query)
+            self.handle_verification(parts[1], parse_qs(parsed.query))
             return
         self._send_html(
             404,
@@ -164,7 +164,7 @@ button {{ font:inherit; padding:.7rem 1rem; border-radius:.6rem; border:0; backg
 
         if loader:
             title = "Lattafa Authenticity Verification"
-            body = """<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="bg-white p-8 rounded-xl shadow-lg max-w-sm w-full text-center"><div class="animate-spin rounded-full h-10 w-10 border-b-2 border-gray-900 mx-auto mb-4"></div><h1 class="text-xl font-bold text-gray-700">Verifying...</h1></div></div>"""
+            body = """<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="bg-white p-8 rounded-xl shadow-lg max-w-sm w-full text-center"><div class="animate-spin rounded-full h-10 w-10 border-b-2 border-gray-900 mx-auto mb-4"></div><h1 class="text-xl font-bold text-gray-700">Verifying...</h1></div></div><script>location.replace(location.pathname + location.search)</script>"""
             self._send_html(200, self.render_result_page(title, body), "text/html; charset=utf-8")
             return
 
