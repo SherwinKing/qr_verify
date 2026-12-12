@@ -1,14 +1,24 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from functools import partial
+from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from .config import AppConfig
 from .db import Database
 from . import tokens
+
+
+STATIC_ASSETS = {
+    "6a488b069dca1c5e.css": ("text/css; charset=utf-8", "6a488b069dca1c5e.css"),
+    "638c00a2f52952b4.css": ("text/css; charset=utf-8", "638c00a2f52952b4.css"),
+    "797e433ab948586e-s.p.29207c2f.woff2": ("font/woff2", "797e433ab948586e-s.p.29207c2f.woff2"),
+    "caa3a2e1cccd8315-s.p.3b6cae6d.woff2": ("font/woff2", "caa3a2e1cccd8315-s.p.3b6cae6d.woff2"),
+}
 
 
 class AppHandler(BaseHTTPRequestHandler):
@@ -30,6 +40,9 @@ class AppHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         parts = parsed.path.strip("/").split("/")
+        if len(parts) == 2 and parts[0] == "verification-assets":
+            self.serve_static_asset(parts[1])
+            return
         if parsed.path == "/healthz":
             self._send_html(200, "<h1>ok</h1>", "text/plain")
             return
@@ -41,6 +54,31 @@ class AppHandler(BaseHTTPRequestHandler):
             self.render_page("Not found", "لم يتم العثور على الصفحة", lang="en"),
             "text/html; charset=utf-8",
         )
+
+    def serve_static_asset(self, filename: str) -> None:
+        asset = STATIC_ASSETS.get(filename)
+        if asset is None:
+            self.send_error(404)
+            return
+        content_type, filename_only = asset
+        base_dir = (Path(__file__).parent / "static" / "verification_assets").resolve()
+        file_path = (base_dir / filename_only).resolve()
+        try:
+            file_path.relative_to(base_dir)
+        except ValueError:
+            self.send_error(404)
+            return
+        try:
+            payload = file_path.read_bytes()
+        except OSError:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "public, max-age=604800")
+        self.end_headers()
+        self.wfile.write(payload)
 
     def handle_verification(self, token: str, query: dict[str, list[str]]) -> None:
         host = self.headers.get("Host", "").lower()
@@ -115,151 +153,42 @@ button {{ font:inherit; padding:.7rem 1rem; border-radius:.6rem; border:0; backg
     def render_result(self, token: str, lang: str, valid: bool, product: dict | None,
                       batch_id: int | None, scan_count: int, first: bool,
                       revoked: bool = False) -> None:
-        del lang, product, batch_id
-        current_host = escape(self.headers.get("Host", "121.43.32.57"))
-
+        del lang, product
         if not valid:
             reason = "Code Revoked" if revoked else "Invalid Code"
-            title = "Product Authenticity Verification"
-            body = f"""
-            <div class="outer">
-              <div class="card failed">
-                <h2><span class="emoji">❌</span> Verification Failed</h2>
-                <p>We cannot verify this product.</p>
-                <div class="reason"><p><strong>Reason:</strong> {reason}</p></div>
-              </div>
-            </div>
-            """
+            title = "Lattafa Authenticity Verification"
+            body = f"""<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="w-full max-w-2xl animate-fade-in-up"><div class="bg-red-50 p-6 rounded-lg border border-red-200 text-center shadow-sm max-w-md mx-auto"><h2 class="text-2xl font-bold text-red-700">❌ Verification Failed.</h2><p class="mt-4 text-red-600">We cannot verify this product.</p><div class="mt-4 text-left bg-white/60 p-4 rounded border border-red-200"><p class="text-sm text-red-900 leading-relaxed"><strong>Reason:</strong> {reason}</p></div></div></div></div>"""
             status = 410 if revoked else 404
             self._send_html(status, self.render_result_page(title, body), "text/html; charset=utf-8")
             return
 
+        verify_host = escape(urlparse(self.config.verify_base_url).netloc)
+        gif_url = escape(os.environ.get(
+            "QR_AUTHENTICITY_GIF_URL",
+            "https://lattafa.com/wp-content/uploads/2024/11/LattafaLabel.gif",
+        ))
         if first:
             serial = hashlib.sha256(token.encode("ascii")).hexdigest()[:8].upper()
-            title = "Product Authenticity Verification"
-            body = f"""
-            <div class="outer">
-              <div class="card authentic">
-                <h2><span class="emoji">✅</span> Product is Authentic</h2>
-                <div class="status-line"><span class="strong">Scan Count:</span> 1</div>
-                <div class="status-line safe">(Safe)</div>
-                <div class="status-line"><span class="strong">Serial:</span> {serial}</div>
-                <div class="status-line"><span class="strong">URL:</span> {current_host}</div>
-              </div>
-            </div>
-            """
+            title = "Lattafa Authenticity Verification"
+            body = f"""<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="w-full max-w-2xl animate-fade-in-up"><div class="verify-module__kO3P6W__container shadow-lg rounded-lg overflow-hidden"><div class="bg-gray-50 p-6"><h1 class="verify-module__kO3P6W__mainTitle">As Unique As You Are</h1><p class="verify-module__kO3P6W__subTitle">Welcome to the Lattafa community,<br>Dubai’s leading premium luxury perfumery.</p></div><hr class="verify-module__kO3P6W__divider"><div class="p-6"><div class="mb-6"><img alt="Authenticity Animation" class="authenticity-gif" src="{gif_url}"></div><div class="bg-green-50 border border-green-200 p-4 rounded-lg mb-6"><h2 class="text-2xl font-bold text-green-700">✅ This Product is Authentic.</h2><div class="mt-3 space-y-1"><p class="text-green-600 text-sm">Scan Count: <strong>0</strong> (Safe)</p><p class="text-gray-700 text-sm">Serial Number: <span class="font-mono font-bold tracking-wide">{serial}</span></p></div></div><div class="verify-module__kO3P6W__urlNote">Please Verify URL. It should be : <strong>{verify_host}</strong></div></div><div class="p-4 bg-gray-50 text-sm text-gray-500"><p>Find out more about authenticity</p><p class="mt-1">Questions? <strong><a href="mailto:social@lattafa.com" class="text-blue-600 hover:underline">Contact Us</a></strong></p></div></div></div></div>"""
             self._send_html(200, self.render_result_page(title, body), "text/html; charset=utf-8")
             return
 
-        title = "Product Authenticity Verification"
-        body = f"""
-        <div class="outer">
-          <div class="card warning">
-            <h2><span class="emoji">⚠️</span> Scan History Warning</h2>
-            <p>This unique <span class="strong">authenticity code</span> has been scanned
-               <span class="count">{scan_count}</span> times.</p>
-            <div class="notice">
-              <p><strong>Important:</strong> If you did <strong>not</strong> personally scan this
-                 product previously, its authenticity cannot be guaranteed. This may indicate that
-                 the code has been duplicated or tampered with.</p>
-            </div>
-            <button type="button">Report Suspicious Product</button>
-            <p class="hint">If you scanned this yourself previously, no further action is required.</p>
-          </div>
-        </div>
-        """
+        displayed_count = scan_count - 1
+        title = "Lattafa Authenticity Verification"
+        body = f"""<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="w-full max-w-2xl animate-fade-in-up"><div class="bg-orange-50 p-6 rounded-lg border border-orange-200 text-center shadow-sm max-w-md mx-auto"><h2 class="text-xl font-bold text-orange-800 flex justify-center items-center gap-2"><span>⚠️</span> Scan History Warning</h2><p class="mt-4 text-orange-900">This unique <span class="font-semibold">authenticity code</span> has been scanned <span class="font-bold text-2xl">{displayed_count}</span> times.</p><div class="mt-4 text-left bg-white/60 p-4 rounded border border-orange-200"><p class="text-sm text-orange-900 leading-relaxed"><strong>Important:</strong> If you did <strong>not</strong> personally scan this product previously, its authenticity cannot be guaranteed. This may indicate that the code has been duplicated or tampered with.</p></div><div class="mt-6 space-y-3"><button class="w-full bg-orange-600 text-white font-bold py-2 px-4 rounded hover:bg-orange-700 transition shadow-sm">Report Suspicious Product</button><p class="text-xs text-orange-600 italic">If you scanned this yourself previously, no further action is required.</p></div></div></div></div>"""
         self._send_html(200, self.render_result_page(title, body), "text/html; charset=utf-8")
 
     def render_result_page(self, title: str, body: str) -> str:
         return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex,nofollow">
-<meta name="theme-color" content="#000">
-<title>{escape(title)}</title>
-<style>
-* {{ box-sizing: border-box; }}
-html, body {{ margin: 0; min-height: 100vh; }}
-body {{
-  background: #f3f4f6;
-  color: #111827;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-  font-size: 16px;
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-}}
-.outer {{
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  padding: 1rem;
-}}
-.card {{
-  width: 100%;
-  max-width: 28rem;
-  margin: auto;
-  padding: 1.5rem;
-  border-radius: .5rem;
-  border: 1px solid;
-  text-align: center;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
-}}
-.authentic {{ background: #f0fdf4; border-color: #bbf7d0; }}
-.warning {{ background: #fff7ed; border-color: #fed7aa; }}
-.failed {{ background: #fef2f2; border-color: #fecaca; }}
-h2 {{
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: .5rem;
-  margin: 0;
-  font-size: 1.25rem;
-  line-height: 2rem;
-  font-weight: 700;
-}}
-.authentic h2 {{ color: #166534; }}
-.warning h2 {{ color: #9a3412; }}
-.failed h2 {{ color: #991b1b; }}
-.authentic p, .warning p, .failed p {{ margin-top: 1rem; margin-bottom: 0; color: #7c2d12; }}
-.failed p {{ color: #7f1d1d; }}
-.strong {{ font-weight: 600; }}
-.count {{ font-size: 1.5rem; line-height: 2rem; font-weight: 700; }}
-.status-line {{ margin-top: .5rem; color: #166534; }}
-.status-line.safe {{ font-weight: 700; }}
-.notice {{
-  margin-top: 1rem;
-  padding: 1rem;
-  border: 1px solid #fed7aa;
-  border-radius: .25rem;
-  background: rgba(255, 255, 255, .6);
-  text-align: left;
-}}
-.notice p {{ margin: 0; font-size: .875rem; line-height: 1.625; color: #7c2d12; }}
-.reason {{ margin-top: 1rem; padding: 1rem; border: 1px solid #fecaca; border-radius: .25rem; background: rgba(255,255,255,.6); text-align: left; }}
-.reason p {{ margin: 0; font-size: .875rem; line-height: 1.625; color: #7f1d1d; }}
-button {{
-  width: 100%;
-  margin-top: 1.5rem;
-  padding: .5rem 1rem;
-  border: 0;
-  border-radius: .25rem;
-  background: #ea580c;
-  color: #fff;
-  font-size: 1rem;
-  font-weight: 700;
-  line-height: 1.5rem;
-  cursor: pointer;
-}}
-button:hover {{ background: #c2410c; }}
-.hint {{ margin-top: .75rem; font-size: .75rem; font-style: italic; color: #ea580c; }}
-@media (max-width: 640px) {{
-  .outer {{ padding: 1rem; }}
-  h2 {{ font-size: 1.25rem; line-height: 1.75rem; }}
-}}
-</style>
-</head><body>{body}</body></html>"""
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#000">
+<title>{escape(title)}</title><meta name="description" content="product authenticity verification tool ">
+<link rel="stylesheet" href="/verification-assets/6a488b069dca1c5e.css">
+<link rel="stylesheet" href="/verification-assets/638c00a2f52952b4.css">
+<link rel="preload" href="/verification-assets/797e433ab948586e-s.p.29207c2f.woff2" as="font" crossorigin="" type="font/woff2">
+<link rel="preload" href="/verification-assets/caa3a2e1cccd8315-s.p.3b6cae6d.woff2" as="font" crossorigin="" type="font/woff2">
+</head><body class="geist_a71539c9-module__T19VSG__variable geist_mono_8d43a2aa-module__8Li5zG__variable antialiased">{body}</body></html>"""
 
     def _common_headers(self) -> None:
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
@@ -291,8 +220,6 @@ def make_server(config: AppConfig | None = None) -> VerificationHTTPServer:
     database.connect()
     database.migrate()
     handler = partial(AppHandler, config=config, db_factory=database)
-    import os
-
     host = os.environ.get("QR_VERIFY_HOST", "127.0.0.1")
     port = int(os.environ.get("QR_VERIFY_PORT", "8000"))
     return VerificationHTTPServer((host, port), handler)
