@@ -98,7 +98,7 @@ deployment is ready.
 The consumer route performs these checks in order:
 
 1. Parse and length-check the token.
-2. Verify the Ed25519 signature with the production public key.
+2. Verify the Ed25519 signature against an enabled customer public key.
 3. Parse the product and batch IDs.
 4. Confirm that the product exists in the small product catalog.
 5. Compute `token_hash = SHA-256(token)`.
@@ -122,8 +122,16 @@ CREATE TABLE scan_counts (
   batch_id INTEGER NOT NULL,
   scan_count INTEGER NOT NULL CHECK (scan_count >= 1),
   first_seen_utc TEXT NOT NULL,
-  last_seen_utc TEXT NOT NULL
+  last_seen_utc TEXT NOT NULL,
+  key_id INTEGER
 ) WITHOUT ROWID;
+
+CREATE TABLE customer_keys (
+  key_id INTEGER PRIMARY KEY,
+  public_key BLOB NOT NULL UNIQUE,
+  customer TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1
+);
 
 CREATE TABLE revocations (
   token_hash BLOB PRIMARY KEY,
@@ -158,20 +166,25 @@ worker is recommended initially.
 
 ## 4. Generation workflow
 
-Generation should initially be a CLI command rather than a public admin web page:
+Generation runs on a trusted workstation, not as a public admin page. The preferred tool is the local
+`windows-generator.html` file, opened offline in current Edge or Chrome. It uses WebCrypto and File System
+Access to create one Ed25519 key pair per customer folder, sign tokens, and export either a print CSV
+(up to 10,000 URLs) or preview/downloadable QR SVG files (up to 10 per run).
+
+The CLI alternative is:
 
 ```bash
-qr-generate \
-  --key /etc/qr_verify/keys/ed25519_private.key \
+python3 -m qr_verify generate \
+  --private-key ~/qr-prod-keys/customer-a/private.key \
+  --public-base-url https://a-lattafa.net \
   --product-id 42 \
   --batch-id 2026001 \
   --quantity 10000 \
-  --format csv \
   --output /tmp/batch-2026001.csv
 ```
 
 The command creates fresh 128-bit random nonces, signs each token, and exports the full verification URLs for
-the printing vendor. Optional formats are CSV plus SVG/PDF QR assets.
+the printing vendor. Optional formats are CSV plus SVG QR assets.
 
 The private key is used only for generation. It should not be readable by the web application process. The
 verification service only needs the Ed25519 public key.
@@ -201,10 +214,11 @@ explained to consumers: the counter is risk information, not cryptographic proof
 
 ### Key management
 
-- Generate Ed25519 keys offline or in a protected server directory.
-- Give the web process only the public key.
+- Generate Ed25519 keys offline, preferably one key pair per customer.
+- Give the web process only the enabled customer public keys.
 - Back up the private key encrypted in a separate location.
-- Put the key version byte in the token so future key rotation is possible.
+- Track the matching customer/key ID in the server database so a leaked or terminated customer key can be
+  disabled without changing the token format.
 - If the private signing key leaks, all future codes are vulnerable; old printed codes remain verifiable only
   while their key/public key is trusted.
 

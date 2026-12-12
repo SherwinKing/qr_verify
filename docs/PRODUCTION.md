@@ -15,12 +15,33 @@
 
 - 防伪码是 Ed25519 签名 token，服务器无需预先保存未扫码的码。
 - 生产服务器只放公钥；私钥留在本地笔记本并离线用于生成二维码。
-- 数据库只保存已实际扫码 token 的 SHA-256、商品/批次、计数和撤销状态。
+- 扫码数据只保存已实际扫码 token 的 SHA-256、商品/批次、计数、签发客户和撤销状态；客户公钥每个客户只占一行。
 - 应用只监听 `127.0.0.1:8000`，公网只开 `80/443`，SSH 尽量限制来源 IP。
 
-## 2. 本地笔记本：生成生产密钥
+## 2. 本地笔记本：准备密钥和生成器
 
-这一步人工在可信笔记本执行。不要在聊天、Git、邮件、普通云盘里保存私钥。
+这一步人工在可信电脑执行。不要在聊天、Git、邮件、普通云盘里保存私钥。
+
+推荐使用离线 HTML 生成器：
+
+1. 把仓库里的 `windows-generator.html` 复制到可信 Windows 电脑。
+2. 用新版 Edge 或 Chrome 打开；生成器不上传私钥或防伪码到服务器。
+3. 点击“打开客户密钥总目录”，每次选择同一个专用文件夹。
+4. 输入客户名称并创建密钥对。目录结构如下：
+
+```text
+qr-prod-keys/
+  customer-a/
+    private.key
+    public.key
+  customer-b/
+    private.key
+    public.key
+```
+
+只有各客户的 `public.key` 需要传到生产服务器；`private.key` 留在签发电脑，用于生成印刷二维码。建议把密钥总目录再做一份加密离线备份。
+
+也可以用 Python CLI 生成密钥：
 
 ```bash
 cd /path/to/qr_verify
@@ -28,73 +49,56 @@ python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
 
-KEY_DIR="$HOME/qr-prod-keys"
+KEY_DIR="$HOME/qr-prod-keys/default"
 test ! -e "$KEY_DIR"
 python3 -m qr_verify init-keys --directory "$KEY_DIR"
 chmod 700 "$KEY_DIR"
 chmod 600 "$KEY_DIR/private.key"
 ```
 
-确认公钥：
+传公钥到生产服务器：
 
 ```bash
-cat "$KEY_DIR/public.key"
+scp path/to/public.key ecs-user@PROD_SERVER_IP:/tmp/qr-verify-public.key
 ```
-
-只有 `public.key` 需要传到生产服务器：
-
-```bash
-scp "$KEY_DIR/public.key" root@PROD_SERVER_IP:/tmp/qr-verify-public.key
-```
-
-`private.key` 保留在笔记本，用于离线生成印刷二维码。生产启动后建议再复制一份到加密离线备份介质。
-
-如果每个客户使用独立密钥，为每个客户重复生成一套：
-
-```bash
-python3 -m qr_verify init-keys --directory "$HOME/qr-prod-keys-customer-a"
-python3 -m qr_verify init-keys --directory "$HOME/qr-prod-keys-customer-b"
-```
-
-仍然只有各客户的 `public.key` 上服务器；各 `private.key` 只在本地用于生成该客户的二维码。
 
 ## 3. 生产服务器基础配置
 
-用 Ubuntu LTS。以下命令默认 root。
+用 Ubuntu LTS，使用 `ecs-user` 登录并在需要时执行 `sudo`。
 
 ```bash
-apt-get update
-apt-get install -y --no-install-recommends git python3 python3-venv python3-cryptography caddy npm cron
-command -v pm2 >/dev/null 2>&1 || npm install -g pm2
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends git python3 python3-venv python3-cryptography caddy npm cron
+command -v pm2 >/dev/null 2>&1 || sudo npm install -g pm2
 ```
 
 开启 2 GB swap：
 
 ```bash
 if [[ ! -f /swapfile ]]; then
-  fallocate -l 2G /swapfile
-  chmod 600 /swapfile
-  mkswap /swapfile
+  sudo fallocate -l 2G /swapfile
+  sudo chmod 600 /swapfile
+  sudo mkswap /swapfile
 fi
-swapon /swapfile 2>/dev/null || true
-grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+sudo swapon /swapfile 2>/dev/null || true
+grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
 ```
 
 可选，让系统优先用内存：
 
 ```bash
-echo 'vm.swappiness=10' > /etc/sysctl.d/99-qr-verify.conf
-sysctl -p /etc/sysctl.d/99-qr-verify.conf
+echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-qr-verify.conf >/dev/null
+sudo sysctl -p /etc/sysctl.d/99-qr-verify.conf
 ```
 
 ## 4. 安装配置与代码
 
-在服务器获取代码：
+用 `ecs-user` 登录生产服务器。需要 root 权限的命令加 `sudo`。在服务器获取代码：
 
 ```bash
-rm -rf /root/qr_verify-src
-git clone https://github.com/SherwinKing/qr_verify.git /root/qr_verify-src
-cd /root/qr_verify-src
+rm -rf /home/ecs-user/qr_verify-src
+git clone https://github.com/SherwinKing/qr_verify.git /home/ecs-user/qr_verify-src
+cd /home/ecs-user/qr_verify-src
 ```
 
 人工创建并检查商品目录 `/etc/qr_verify/products.json`。格式示例见仓库 `examples/products.json`。确认生产商品 ID 后，不要随意复用已印刷商品 ID。
@@ -102,15 +106,15 @@ cd /root/qr_verify-src
 安装公钥：
 
 ```bash
-install -d -o root -g root -m 0750 /etc/qr_verify
-install -o root -g root -m 0640 /tmp/qr-verify-public.key /etc/qr_verify/public.key
+sudo install -d -o root -g root -m 0750 /etc/qr_verify
+sudo install -o root -g root -m 0640 /tmp/qr-verify-public.key /etc/qr_verify/public.key
 rm -f /tmp/qr-verify-public.key
 ```
 
 确认 Caddy 配置：
 
 ```bash
-install -o root -g root -m 0644 deploy/Caddyfile.example /etc/caddy/Caddyfile
+sudo install -o root -g root -m 0644 deploy/Caddyfile.example /etc/caddy/Caddyfile
 ```
 
 `deploy/Caddyfile.example` 已配置 `a-lattafa.net` 和 `verify-lattafa.net`，两个站点都反代 `127.0.0.1:8000`。
@@ -118,7 +122,7 @@ install -o root -g root -m 0644 deploy/Caddyfile.example /etc/caddy/Caddyfile
 部署应用并启动 PM2：
 
 ```bash
-./deploy/install-pm2.sh
+sudo ./deploy/install-pm2.sh
 ```
 
 脚本会创建 `qrverify` 系统用户，代码部署到 `/opt/qr_verify`，创建 SQLite/日志目录，注册 PM2 开机启动，安装 SQLite 备份 cron，并重启 Caddy。
@@ -126,9 +130,9 @@ install -o root -g root -m 0644 deploy/Caddyfile.example /etc/caddy/Caddyfile
 检查：
 
 ```bash
-pm2 status
-pm2 logs qr-verify --lines 50
-systemctl status caddy --no-pager
+sudo pm2 status
+sudo pm2 logs qr-verify --lines 50
+sudo systemctl status caddy --no-pager
 ss -ltnp | grep -E ':(80|443|8000)\b'
 ```
 
@@ -155,12 +159,14 @@ HTTP 应跳转 HTTPS。
 
 ## 6. 验证业务闭环
 
-在本地笔记本用生产私钥生成一个不印刷的测试码：
+在本地电脑用生产私钥生成一个不印刷的测试码。推荐用 `windows-generator.html`：选择客户、设置测试用产品 ID（例如 `999`）、不重复批次号、数量 `1`，生成一张 SVG。
+
+也可用 CLI：
 
 ```bash
 cd /path/to/qr_verify
 source .venv/bin/activate
-QR_PRIVATE_KEY="$HOME/qr-prod-keys/private.key" \
+QR_PRIVATE_KEY="$HOME/qr-prod-keys/default/private.key" \
 QR_PUBLIC_BASE_URL=https://a-lattafa.net \
 ./scripts/generate-qr.sh 1 900002 999
 ```
@@ -176,11 +182,19 @@ QR_PUBLIC_BASE_URL=https://a-lattafa.net \
 
 ## 7. 二维码批量生成与印刷交付
 
-全部在本地笔记本离线执行：
+生成全部在本地离线执行。推荐方式是 HTML 生成器：
+
+1. 用新版 Edge 或 Chrome 打开 `windows-generator.html`。
+2. 选择客户，核对印刷网址、产品 ID 和批次号。
+3. 选择“印刷 CSV”可一次生成 1–10,000 条；印厂使用 CSV 中的 `Verification URL` 列制码。
+4. 选择“二维码图片 SVG”可一次生成 1–10 张；每张可预览并单独下载。
+5. 生成器不做批次台账。人工记录客户、产品 ID、批次号、数量、日期和输出文件位置；批次号不要复用。
+
+CLI 方式：
 
 ```bash
 source .venv/bin/activate
-QR_PRIVATE_KEY="$HOME/qr-prod-keys/private.key" \
+QR_PRIVATE_KEY="$HOME/qr-prod-keys/customer-a/private.key" \
 QR_PUBLIC_BASE_URL=https://a-lattafa.net \
 ./scripts/generate-qr.sh 10000 2027001 42
 ```
@@ -197,7 +211,7 @@ QR_PUBLIC_BASE_URL=https://a-lattafa.net \
 - `batch-id`：0–4294967295，必须全局不重复
 - 输出目录在 `out/batch-<batch-id>-<timestamp>/`
 
-交付印刷厂只需要该批次的 `codes.csv`、`svg/` 和一个样例。不要给私钥、公钥、数据库或仓库。
+交付印刷厂只需要该批次 CSV、SVG 和一个样例。不要给私钥、公钥、数据库或仓库。
 
 交印刷厂前要求实物打样：
 
@@ -226,7 +240,7 @@ cat /etc/cron.d/qr-verify-backup
 手工备份：
 
 ```bash
-/usr/local/sbin/qr-verify-backup
+sudo /usr/local/sbin/qr-verify-backup
 ```
 
 把至少一份备份复制到服务器外。示例：
@@ -238,15 +252,14 @@ rsync -av /var/backups/qr_verify/ backup-user@backup-host:/path/to/qr-verify-bac
 恢复：
 
 ```bash
-pm2 stop qr-verify
-cp /var/lib/qr_verify/qr_verify.sqlite3 /var/lib/qr_verify/qr_verify.sqlite3.broken
-gunzip -c /var/backups/qr_verify/qr_verify-YYYYMMDDTHHMMSSZ.sqlite3.gz \
-  > /var/lib/qr_verify/qr_verify.sqlite3
-chown qrverify:qrverify /var/lib/qr_verify/qr_verify.sqlite3
-chmod 0640 /var/lib/qr_verify/qr_verify.sqlite3
-rm -f /var/lib/qr_verify/qr_verify.sqlite3-wal \
+sudo pm2 stop qr-verify
+sudo cp /var/lib/qr_verify/qr_verify.sqlite3 /var/lib/qr_verify/qr_verify.sqlite3.broken
+sudo sh -c 'gunzip -c /var/backups/qr_verify/qr_verify-YYYYMMDDTHHMMSSZ.sqlite3.gz > /var/lib/qr_verify/qr_verify.sqlite3'
+sudo chown qrverify:qrverify /var/lib/qr_verify/qr_verify.sqlite3
+sudo chmod 0640 /var/lib/qr_verify/qr_verify.sqlite3
+sudo rm -f /var/lib/qr_verify/qr_verify.sqlite3-wal \
       /var/lib/qr_verify/qr_verify.sqlite3-shm
-pm2 start qr-verify
+sudo pm2 start qr-verify
 ```
 
 上线前至少做一次恢复演练。
@@ -267,10 +280,12 @@ sudo -u qrverify env QR_VERIFY_DB=/var/lib/qr_verify/qr_verify.sqlite3 \
 
 ### 按客户公钥禁用
 
+HTML 生成器会按客户子目录保存 `private.key` 和 `public.key`。将客户的 `public.key` 登记到服务器后，该客户签发的码才能验证。
+
 服务默认把单公钥配置为 `key_id=1, customer=default`。新增客户公钥：
 
 ```bash
-scp customer-a.public.key root@PROD_SERVER_IP:/tmp/customer-a.public.key
+scp qr-prod-keys/customer-a/public.key ecs-user@PROD_SERVER_IP:/tmp/customer-a.public.key
 cd /opt/qr_verify
 sudo -u qrverify /usr/bin/python3 -m qr_verify key-add \
   --db /var/lib/qr_verify/qr_verify.sqlite3 \
@@ -313,11 +328,7 @@ sudo -u qrverify /usr/bin/python3 -m qr_verify key-enable \
 
 生成客户二维码时，使用对应客户的私钥：
 
-```bash
-QR_PRIVATE_KEY="$HOME/qr-prod-keys-customer-a/private.key" \
-QR_PUBLIC_BASE_URL=https://a-lattafa.net \
-./scripts/generate-qr.sh 10000 2027001 42
-```
+首选在 `windows-generator.html` 中选择该客户后生成；也可用 CLI 指定对应 `private.key`。
 
 二维码格式不变。服务器会对启用的客户公钥尝试签名验证，并把匹配到的 `key_id` 写入已扫码记录。每个客户只是一行密钥记录，不会为未扫码码产生数据库行。
 
@@ -341,20 +352,21 @@ du -sh /var/lib/qr_verify /var/backups/qr_verify /var/log/qr_verify
 ## 11. 运维常用命令
 
 ```bash
-pm2 status
-pm2 restart qr-verify --update-env
-pm2 logs qr-verify --lines 100
-pm2 save
+sudo pm2 status
+sudo pm2 restart qr-verify --update-env
+sudo pm2 logs qr-verify --lines 100
+sudo pm2 save
 
-systemctl restart caddy
+sudo systemctl restart caddy
 journalctl -u caddy -n 100 --no-pager
+sudo journalctl -u caddy -n 100 --no-pager
 free -h
 swapon --show
 ```
 
 ## 12. 上线前最终清单
 
-- 生产密钥是在本地笔记本新生成的，测试私钥未用于生产；
+- 生产密钥是在可信本地电脑新生成的，测试私钥未用于生产；
 - 多客户 `key_id/customer` 映射已确认；
 - 服务器只有 `public.key`，没有 `private.key`；
 - `/etc/qr_verify/products.json` 商品 ID 和商品信息已人工确认；
