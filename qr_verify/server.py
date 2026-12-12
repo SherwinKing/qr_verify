@@ -47,7 +47,7 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_html(200, "<h1>ok</h1>", "text/plain")
             return
         if len(parts) == 2 and parts[0] == "v":
-            self.handle_verification(parts[1], parse_qs(parsed.query))
+            self.handle_verification(parts[1], parsed.query)
             return
         self._send_html(
             404,
@@ -95,16 +95,16 @@ class AppHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        lang = self.choose_language(query.get("lang", [None])[0])
+        del query
         data = tokens.verify_token(self.config.public_key, token)
         if data is None:
-            self.render_result(token, lang, False, None, None, 0, False)
+            self.render_result(token, False, None, None, 0, False, loader=True)
             return
 
         products = self.config.products()
         product = products.get(str(data.product_id))
         if not isinstance(product, dict):
-            self.render_result(token, lang, False, None, None, 0, False)
+            self.render_result(token, False, None, None, 0, False)
             return
 
         hashed = tokens.token_hash(token)
@@ -113,12 +113,12 @@ class AppHandler(BaseHTTPRequestHandler):
         try:
             database.migrate()
             if database.is_revoked(hashed):
-                self.render_result(token, lang, False, product, data.batch_id, 0, False, revoked=True)
+                self.render_result(token, False, product, data.batch_id, 0, False, revoked=True, loader=True)
                 return
             scan = database.record_scan(hashed, data.product_id, data.batch_id)
         except Exception:
             raise
-        self.render_result(token, lang, True, product, data.batch_id, scan.scan_count, scan.is_first_scan)
+        self.render_result(token, True, product, data.batch_id, scan.scan_count, scan.is_first_scan, loader=True)
 
     def choose_language(self, query_lang: str | None) -> str:
         if query_lang in {"en", "ar"}:
@@ -150,16 +150,22 @@ button {{ font:inherit; padding:.7rem 1rem; border-radius:.6rem; border:0; backg
 </style>
 </head><body><main><div class="card"><p>{escape(message)}</p>{body}</div></main></body></html>"""
 
-    def render_result(self, token: str, lang: str, valid: bool, product: dict | None,
+    def render_result(self, token: str, valid: bool, product: dict | None,
                       batch_id: int | None, scan_count: int, first: bool,
-                      revoked: bool = False) -> None:
-        del lang, product
+                      revoked: bool = False, loader: bool = False) -> None:
+        del product
         if not valid:
             reason = "Code Revoked" if revoked else "Invalid Code"
             title = "Lattafa Authenticity Verification"
             body = f"""<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="w-full max-w-2xl animate-fade-in-up"><div class="bg-red-50 p-6 rounded-lg border border-red-200 text-center shadow-sm max-w-md mx-auto"><h2 class="text-2xl font-bold text-red-700">❌ Verification Failed.</h2><p class="mt-4 text-red-600">We cannot verify this product.</p><div class="mt-4 text-left bg-white/60 p-4 rounded border border-red-200"><p class="text-sm text-red-900 leading-relaxed"><strong>Reason:</strong> {reason}</p></div></div></div></div>"""
             status = 410 if revoked else 404
             self._send_html(status, self.render_result_page(title, body), "text/html; charset=utf-8")
+            return
+
+        if loader:
+            title = "Lattafa Authenticity Verification"
+            body = """<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="bg-white p-8 rounded-xl shadow-lg max-w-sm w-full text-center"><div class="animate-spin rounded-full h-10 w-10 border-b-2 border-gray-900 mx-auto mb-4"></div><h1 class="text-xl font-bold text-gray-700">Verifying...</h1></div></div>"""
+            self._send_html(200, self.render_result_page(title, body), "text/html; charset=utf-8")
             return
 
         verify_host = escape(urlparse(self.config.verify_base_url).netloc)
@@ -170,12 +176,17 @@ button {{ font:inherit; padding:.7rem 1rem; border-radius:.6rem; border:0; backg
         if first:
             serial = hashlib.sha256(token.encode("ascii")).hexdigest()[:8].upper()
             title = "Lattafa Authenticity Verification"
-            body = f"""<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="w-full max-w-2xl animate-fade-in-up"><div class="verify-module__kO3P6W__container shadow-lg rounded-lg overflow-hidden"><div class="bg-gray-50 p-6"><h1 class="verify-module__kO3P6W__mainTitle">As Unique As You Are</h1><p class="verify-module__kO3P6W__subTitle">Welcome to the Lattafa community,<br>Dubai’s leading premium luxury perfumery.</p></div><hr class="verify-module__kO3P6W__divider"><div class="p-6"><div class="mb-6"><img alt="Authenticity Animation" class="authenticity-gif" src="{gif_url}"></div><div class="bg-green-50 border border-green-200 p-4 rounded-lg mb-6"><h2 class="text-2xl font-bold text-green-700">✅ This Product is Authentic.</h2><div class="mt-3 space-y-1"><p class="text-green-600 text-sm">Scan Count: <strong>0</strong> (Safe)</p><p class="text-gray-700 text-sm">Serial Number: <span class="font-mono font-bold tracking-wide">{serial}</span></p></div></div><div class="verify-module__kO3P6W__urlNote">Please Verify URL. It should be : <strong>{verify_host}</strong></div></div><div class="p-4 bg-gray-50 text-sm text-gray-500"><p>Find out more about authenticity</p><p class="mt-1">Questions? <strong><a href="mailto:social@lattafa.com" class="text-blue-600 hover:underline">Contact Us</a></strong></p></div></div></div></div>"""
+            displayed_count = 0
+            body = f"""<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="w-full max-w-2xl animate-fade-in-up"><div class="verify-module__kO3P6W__container shadow-lg rounded-lg overflow-hidden"><div class="bg-gray-50 p-6"><h1 class="verify-module__kO3P6W__mainTitle">As Unique As You Are</h1><p class="verify-module__kO3P6W__subTitle">Welcome to the Lattafa community,<br>Dubai’s leading premium luxury perfumery.</p></div><hr class="verify-module__kO3P6W__divider"><div class="p-6"><div class="mb-6"><img alt="Authenticity Animation" class="authenticity-gif" src="{gif_url}"></div><div class="bg-green-50 border border-green-200 p-4 rounded-lg mb-6"><h2 class="text-2xl font-bold text-green-700">✅ This Product is Authentic.</h2><div class="mt-3 space-y-1"><p class="text-green-600 text-sm">Scan Count: <strong>{displayed_count}</strong> (Safe)</p><p class="text-gray-700 text-sm">Serial Number: <span class="font-mono font-bold tracking-wide">{serial}</span></p></div></div><div class="verify-module__kO3P6W__urlNote">Please Verify URL. It should be : <strong>{verify_host}</strong></div></div><div class="p-4 bg-gray-50 text-sm text-gray-500"><p>Find out more about authenticity</p><p class="mt-1">Questions? <strong><a href="mailto:social@lattafa.com" class="text-blue-600 hover:underline">Contact Us</a></strong></p></div></div></div></div>"""
             self._send_html(200, self.render_result_page(title, body), "text/html; charset=utf-8")
             return
 
-        displayed_count = scan_count - 1
         title = "Lattafa Authenticity Verification"
+        if scan_count <= 5:
+            displayed_count = scan_count - 1
+            body = f"""<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="w-full max-w-2xl animate-fade-in-up"><div class="verify-module__kO3P6W__container shadow-lg rounded-lg overflow-hidden"><div class="bg-gray-50 p-6"><h1 class="verify-module__kO3P6W__mainTitle">As Unique As You Are</h1><p class="verify-module__kO3P6W__subTitle">Welcome to the Lattafa community,<br>Dubai’s leading premium luxury perfumery.</p></div><hr class="verify-module__kO3P6W__divider"><div class="p-6"><div class="mb-6"><img alt="Authenticity Animation" class="authenticity-gif" src="{gif_url}"></div><div class="bg-green-50 border border-green-200 p-4 rounded-lg mb-6"><h2 class="text-2xl font-bold text-green-700">✅ This Product is Authentic.</h2><div class="mt-3 space-y-1"><p class="text-green-600 text-sm">Scan Count: <strong>{displayed_count}</strong> (Safe)</p><p class="text-gray-700 text-sm">Serial Number: <span class="font-mono font-bold tracking-wide">{serial}</span></p></div></div><div class="verify-module__kO3P6W__urlNote">Please Verify URL. It should be : <strong>{verify_host}</strong></div></div><div class="p-4 bg-gray-50 text-sm text-gray-500"><p>Find out more about authenticity</p><p class="mt-1">Questions? <strong><a href="mailto:social@lattafa.com" class="text-blue-600 hover:underline">Contact Us</a></strong></p></div></div></div></div>"""
+            self._send_html(200, self.render_result_page(title, body), "text/html; charset=utf-8")
+            return
         body = f"""<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="w-full max-w-2xl animate-fade-in-up"><div class="bg-orange-50 p-6 rounded-lg border border-orange-200 text-center shadow-sm max-w-md mx-auto"><h2 class="text-xl font-bold text-orange-800 flex justify-center items-center gap-2"><span>⚠️</span> Scan History Warning</h2><p class="mt-4 text-orange-900">This unique <span class="font-semibold">authenticity code</span> has been scanned <span class="font-bold text-2xl">{displayed_count}</span> times.</p><div class="mt-4 text-left bg-white/60 p-4 rounded border border-orange-200"><p class="text-sm text-orange-900 leading-relaxed"><strong>Important:</strong> If you did <strong>not</strong> personally scan this product previously, its authenticity cannot be guaranteed. This may indicate that the code has been duplicated or tampered with.</p></div><div class="mt-6 space-y-3"><button class="w-full bg-orange-600 text-white font-bold py-2 px-4 rounded hover:bg-orange-700 transition shadow-sm">Report Suspicious Product</button><p class="text-xs text-orange-600 italic">If you scanned this yourself previously, no further action is required.</p></div></div></div></div>"""
         self._send_html(200, self.render_result_page(title, body), "text/html; charset=utf-8")
 
