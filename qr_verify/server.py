@@ -18,6 +18,7 @@ STATIC_ASSETS = {
     "638c00a2f52952b4.css": ("text/css; charset=utf-8", "638c00a2f52952b4.css"),
     "797e433ab948586e-s.p.29207c2f.woff2": ("font/woff2", "797e433ab948586e-s.p.29207c2f.woff2"),
     "caa3a2e1cccd8315-s.p.3b6cae6d.woff2": ("font/woff2", "caa3a2e1cccd8315-s.p.3b6cae6d.woff2"),
+    "LattafaLabel.gif": ("image/gif", "LattafaLabel.gif"),
 }
 
 
@@ -96,6 +97,11 @@ class AppHandler(BaseHTTPRequestHandler):
             return
 
         show_loader = "_boot" not in query
+        if show_loader:
+            # The bootstrap response is intentionally not counted.
+            self.render_result(token, True, None, None, 0, False, loader=True)
+            return
+
         data = tokens.verify_token(self.config.public_key, token)
         if data is None:
             self.render_result(token, False, None, None, 0, False, loader=show_loader)
@@ -164,7 +170,7 @@ button {{ font:inherit; padding:.7rem 1rem; border-radius:.6rem; border:0; backg
 
         if loader:
             title = "Lattafa Authenticity Verification"
-            body = """<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="bg-white p-8 rounded-xl shadow-lg max-w-sm w-full text-center"><div class="animate-spin rounded-full h-10 w-10 border-b-2 border-gray-900 mx-auto mb-4"></div><h1 class="text-xl font-bold text-gray-700">Verifying...</h1></div></div><script>location.replace(location.pathname + location.search + (location.search ? '&' : '?') + '_boot=1')</script>"""
+            body = """<div class="min-h-screen bg-gray-100 flex flex-col items-center justify-center p-4"><div class="bg-white p-8 rounded-xl shadow-lg max-w-sm w-full text-center"><div class="animate-spin rounded-full h-10 w-10 border-b-2 border-gray-900 mx-auto mb-4"></div><h1 class="text-xl font-bold text-gray-700" id="verification-status">Initializing...</h1></div></div><script>(()=>{const s=document.getElementById('verification-status');setTimeout(()=>{s.textContent='Verifying...'},500);setTimeout(()=>{const u=new URL(location.href);u.searchParams.set('_boot','1');location.replace(u.toString())},1500)})();</script>"""
             self._send_html(200, self.render_result_page(title, body), "text/html; charset=utf-8")
             return
 
@@ -172,7 +178,7 @@ button {{ font:inherit; padding:.7rem 1rem; border-radius:.6rem; border:0; backg
         serial = hashlib.sha256(token.encode("ascii")).hexdigest()[:8].upper()
         gif_url = escape(os.environ.get(
             "QR_AUTHENTICITY_GIF_URL",
-            "https://lattafa.com/wp-content/uploads/2024/11/LattafaLabel.gif",
+            "/verification-assets/LattafaLabel.gif",
         ))
         if first:
             title = "Lattafa Authenticity Verification"
