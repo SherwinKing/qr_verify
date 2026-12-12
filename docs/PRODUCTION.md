@@ -49,6 +49,15 @@ scp "$KEY_DIR/public.key" root@PROD_SERVER_IP:/tmp/qr-verify-public.key
 
 `private.key` 保留在笔记本，用于离线生成印刷二维码。生产启动后建议再复制一份到加密离线备份介质。
 
+如果每个客户使用独立密钥，为每个客户重复生成一套：
+
+```bash
+python3 -m qr_verify init-keys --directory "$HOME/qr-prod-keys-customer-a"
+python3 -m qr_verify init-keys --directory "$HOME/qr-prod-keys-customer-b"
+```
+
+仍然只有各客户的 `public.key` 上服务器；各 `private.key` 只在本地用于生成该客户的二维码。
+
 ## 3. 生产服务器基础配置
 
 用 Ubuntu LTS。以下命令默认 root。
@@ -256,6 +265,64 @@ sudo -u qrverify env QR_VERIFY_DB=/var/lib/qr_verify/qr_verify.sqlite3 \
 
 撤销后该 token 验证失败。从未扫码的码也可以撤销；撤销记录单独保存，不要求该码已有扫描记录。
 
+### 按客户公钥禁用
+
+服务默认把单公钥配置为 `key_id=1, customer=default`。新增客户公钥：
+
+```bash
+scp customer-a.public.key root@PROD_SERVER_IP:/tmp/customer-a.public.key
+cd /opt/qr_verify
+sudo -u qrverify /usr/bin/python3 -m qr_verify key-add \
+  --db /var/lib/qr_verify/qr_verify.sqlite3 \
+  --key-id 2 \
+  --customer customer-a \
+  --public-key /tmp/customer-a.public.key
+rm -f /tmp/customer-a.public.key
+```
+
+`key_id` 范围是 1–255。查看：
+
+```bash
+sudo -u qrverify /usr/bin/python3 -m qr_verify key-list \
+  --db /var/lib/qr_verify/qr_verify.sqlite3
+```
+
+和客户解约后，按 `key_id` 或公钥文件禁用：
+
+```bash
+sudo -u qrverify /usr/bin/python3 -m qr_verify key-disable \
+  --db /var/lib/qr_verify/qr_verify.sqlite3 \
+  --key-id 2
+```
+
+或：
+
+```bash
+sudo -u qrverify /usr/bin/python3 -m qr_verify key-disable \
+  --db /var/lib/qr_verify/qr_verify.sqlite3 \
+  --public-key /path/to/customer-a.public.key
+```
+
+禁用立即生效，不需要重启 PM2；该客户公钥签发的所有二维码都会变成 Verification Failed。误操作恢复：
+
+```bash
+sudo -u qrverify /usr/bin/python3 -m qr_verify key-enable \
+  --db /var/lib/qr_verify/qr_verify.sqlite3 \
+  --key-id 2
+```
+
+生成客户二维码时，使用对应客户的私钥：
+
+```bash
+QR_PRIVATE_KEY="$HOME/qr-prod-keys-customer-a/private.key" \
+QR_PUBLIC_BASE_URL=https://a-lattafa.net \
+./scripts/generate-qr.sh 10000 2027001 42
+```
+
+二维码格式不变。服务器会对启用的客户公钥尝试签名验证，并把匹配到的 `key_id` 写入已扫码记录。每个客户只是一行密钥记录，不会为未扫码码产生数据库行。
+
+注意：当前多公钥用于客户密钥启用/禁用和扫码归属；`product-id` 仍由本地生成流程人工控制。不要把客户 A 的私钥用于客户 B 的 `product-id`。
+
 ## 10. Aliyun 快照与磁盘
 
 建议开启系统盘每日快照，保留 7 天。阿里云每区域通常有约 5 GB 免费快照容量；超过部分按快照存储计费。按当前数据量成本通常很低，具体以控制台价格为准。
@@ -288,6 +355,7 @@ swapon --show
 ## 12. 上线前最终清单
 
 - 生产密钥是在本地笔记本新生成的，测试私钥未用于生产；
+- 多客户 `key_id/customer` 映射已确认；
 - 服务器只有 `public.key`，没有 `private.key`；
 - `/etc/qr_verify/products.json` 商品 ID 和商品信息已人工确认；
 - 生产 SQLite 是空库，没有复制测试扫码记录；

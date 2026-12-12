@@ -21,6 +21,7 @@ class TokenData:
     product_id: int
     batch_id: int
     nonce: bytes
+    key_id: int = 1
 
 
 class TokenError(ValueError):
@@ -56,7 +57,7 @@ def generate_token(private_key_bytes: bytes, product_id: int, batch_id: int, non
     return urlsafe_b64encode(payload + signature).rstrip(b"=").decode("ascii")
 
 
-def verify_token(public_key_bytes: bytes, token: str) -> TokenData | None:
+def verify_token(public_key_bytes: bytes, token: str, key_id: int = 1) -> TokenData | None:
     try:
         if not token or len(token) > 160 or any(ch not in _SAFE_BASE64 for ch in token):
             return None
@@ -73,7 +74,7 @@ def verify_token(public_key_bytes: bytes, token: str) -> TokenData | None:
         nonce = payload[7:]
         if version != TOKEN_VERSION:
             return None
-        return TokenData(version, product_id, batch_id, nonce)
+        return TokenData(version, product_id, batch_id, nonce, key_id)
     except (ValueError, TypeError, InvalidSignature):
         return None
 
@@ -81,6 +82,17 @@ def verify_token(public_key_bytes: bytes, token: str) -> TokenData | None:
 def token_hash(token: str) -> bytes:
     digest = hashlib.sha256(token.encode("ascii")).digest()
     return digest
+
+
+def verify_customer_token(token: str, customer_keys) -> TokenData | None:
+    """Try enabled customer keys and return the data with the matching key_id."""
+    for customer_key in customer_keys:
+        if not customer_key.enabled:
+            continue
+        data = verify_token(customer_key.public_key, token, customer_key.key_id)
+        if data is not None:
+            return data
+    return None
 
 
 _SAFE_BASE64 = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")

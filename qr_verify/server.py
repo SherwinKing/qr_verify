@@ -102,7 +102,7 @@ class AppHandler(BaseHTTPRequestHandler):
             self.render_result(token, True, None, None, 0, False, loader=True)
             return
 
-        data = tokens.verify_token(self.config.public_key, token)
+        data = tokens.verify_customer_token(token, self.database.enabled_customer_keys())
         if data is None:
             self.render_result(token, False, None, None, 0, False, loader=show_loader)
             return
@@ -121,7 +121,9 @@ class AppHandler(BaseHTTPRequestHandler):
             if database.is_revoked(hashed):
                 self.render_result(token, False, product, data.batch_id, 0, False, revoked=True, loader=show_loader)
                 return
-            scan = database.record_scan(hashed, data.product_id, data.batch_id)
+            scan = database.record_scan(
+                hashed, data.product_id, data.batch_id, data.key_id
+            )
         except Exception:
             raise
         self.render_result(token, True, product, data.batch_id, scan.scan_count, scan.is_first_scan, loader=show_loader)
@@ -236,6 +238,7 @@ def make_server(config: AppConfig | None = None) -> VerificationHTTPServer:
     database = Database(config.db_path)
     database.connect()
     database.migrate()
+    database.sync_customer_keys(config.public_keys)
     handler = partial(AppHandler, config=config, db_factory=database)
     host = os.environ.get("QR_VERIFY_HOST", "127.0.0.1")
     port = int(os.environ.get("QR_VERIFY_PORT", "8000"))

@@ -105,6 +105,25 @@ Keep the private key off the web app host, or protect it if generation must also
 
 Production rollout and print-vendor handoff notes are in [`docs/PRODUCTION.md`](docs/PRODUCTION.md).
 
+### Customer keys
+
+The QR token format is unchanged; the server can verify multiple Ed25519 public keys. Add a customer's
+public key to the production database:
+
+```bash
+python3 -m qr_verify key-add --db /var/lib/qr_verify/qr_verify.sqlite3 \
+  --key-id 2 --customer customer-a --public-key customer-a.public.key
+```
+
+Disable all codes signed by that key:
+
+```bash
+python3 -m qr_verify key-disable --db /var/lib/qr_verify/qr_verify.sqlite3 --key-id 2
+```
+
+Use `key-list` and `key-enable` for status and recovery. Only the public key goes on the server; keep each
+customer private key offline with the code generator.
+
 ### Simple QR generation
 
 From the repository root, generate 10 codes with the test key:

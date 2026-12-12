@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import sqlite3
 from pathlib import Path
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from .db import Database
+from .db import CustomerKeyConfig
 from .tokens import generate_key_pair, generate_token, token_hash, verify_token
 
 
@@ -55,6 +59,82 @@ def cmd_revoke(args: argparse.Namespace) -> None:
     print("Token revoked")
 
 
+def _read_public_key(path: str) -> bytes:
+    public_key = Path(path).read_bytes()
+    try:
+        Ed25519PublicKey.from_public_bytes(public_key)
+    except Exception as exc:
+        raise SystemExit(f"Invalid Ed25519 public key: {path}") from exc
+    return public_key
+
+
+def _connect_database(path: str) -> Database:
+    database = Database(path)
+    database.connect()
+    database.migrate()
+    return database
+
+
+def cmd_key_add(args: argparse.Namespace) -> None:
+    if not 1 <= args.key_id <= 255:
+        raise SystemExit("--key-id must be between 1 and 255")
+    public_key = _read_public_key(args.public_key)
+    database = _connect_database(args.db)
+    try:
+        database.add_customer_key(
+            CustomerKeyConfig(args.key_id, public_key, args.customer, True)
+        )
+    except sqlite3.IntegrityError as exc:
+        raise SystemExit(f"Cannot add key (duplicate key_id or public key): {exc}") from exc
+    finally:
+        database.close()
+    print(f"Added key_id={args.key_id} customer={args.customer}")
+
+
+def cmd_key_list(args: argparse.Namespace) -> None:
+    database = _connect_database(args.db)
+    try:
+        rows = database.list_customer_keys()
+    finally:
+        database.close()
+    for row in rows:
+        fingerprint = hashlib.sha256(row["public_key"]).hexdigest()[:16].upper()
+        disabled = row["disabled_utc"] or "-"
+        state = "enabled" if row["enabled"] else "disabled"
+        print(
+            f"{row['key_id']}\t{state}\t{row['customer']}\t"
+            f"public_sha256={fingerprint}\tcreated={row['created_utc']}\t"
+            f"disabled={disabled}"
+        )
+
+
+def cmd_key_disable(args: argparse.Namespace) -> None:
+    if (args.key_id is None) == (args.public_key is None):
+        raise SystemExit("Provide exactly one of --key-id or --public-key")
+    database = _connect_database(args.db)
+    try:
+        public_key = _read_public_key(args.public_key) if args.public_key else None
+        changed = database.set_customer_key_enabled(
+            key_id=args.key_id, public_key=public_key
+        )
+    finally:
+        database.close()
+    if not changed:
+        raise SystemExit("Customer key not found")
+    print("Customer key disabled")
+
+
+def cmd_key_enable(args: argparse.Namespace) -> None:
+    database = _connect_database(args.db)
+    try:
+        changed = database.set_customer_key_enabled_true(args.key_id)
+    finally:
+        database.close()
+    if not changed:
+        raise SystemExit("Customer key not found")
+    print("Customer key enabled")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="qr_verify")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -77,6 +157,28 @@ def build_parser() -> argparse.ArgumentParser:
     revoke.add_argument("--db", required=True)
     revoke.add_argument("--token", required=True)
     revoke.set_defaults(func=cmd_revoke)
+
+    key_add = commands.add_parser("key-add", help="add a customer signing public key")
+    key_add.add_argument("--db", required=True)
+    key_add.add_argument("--key-id", required=True, type=int)
+    key_add.add_argument("--customer", required=True)
+    key_add.add_argument("--public-key", required=True)
+    key_add.set_defaults(func=cmd_key_add)
+
+    key_list = commands.add_parser("key-list", help="list customer signing public keys")
+    key_list.add_argument("--db", required=True)
+    key_list.set_defaults(func=cmd_key_list)
+
+    key_disable = commands.add_parser("key-disable", help="disable all codes signed by a key")
+    key_disable.add_argument("--db", required=True)
+    key_disable.add_argument("--key-id", type=int)
+    key_disable.add_argument("--public-key")
+    key_disable.set_defaults(func=cmd_key_disable)
+
+    key_enable = commands.add_parser("key-enable", help="re-enable a customer signing key")
+    key_enable.add_argument("--db", required=True)
+    key_enable.add_argument("--key-id", required=True, type=int)
+    key_enable.set_defaults(func=cmd_key_enable)
     return parser
 
 
