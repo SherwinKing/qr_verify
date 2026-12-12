@@ -27,6 +27,7 @@ fi
 install -d -o qrverify -g qrverify -m 0750 "$STATE_DIR"
 install -d -o qrverify -g qrverify -m 0750 "$LOG_DIR"
 install -d -o root -g qrverify -m 0750 "$CONFIG_DIR"
+install -d -o root -g root -m 0755 "$APP_DIR"
 
 if [[ ! -f "$CONFIG_DIR/public.key" ]]; then
   echo "Missing $CONFIG_DIR/public.key" >&2
@@ -49,6 +50,11 @@ pm2 delete qr-verify 2>/dev/null || true
 rm -rf "$APP_DIR"
 install -d -o root -g root -m 0755 "$APP_DIR"
 cp -a "$SOURCE_DIR/qr_verify" "$SOURCE_DIR/run.py" "$APP_DIR/"
+install -o root -g root -m 0755 "$SOURCE_DIR/deploy/backup-sqlite.sh" /usr/local/sbin/qr-verify-backup
+cat > /etc/cron.d/qr-verify-backup <<'CRON'
+15 3 * * * root /usr/bin/flock -n /run/qr-verify-backup.lock /usr/local/sbin/qr-verify-backup
+CRON
+chmod 0644 /etc/cron.d/qr-verify-backup
 
 chown -R root:root "$APP_DIR"
 find "$APP_DIR" -type d -exec chmod 0755 {} +

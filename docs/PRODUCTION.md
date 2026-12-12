@@ -1,136 +1,301 @@
-# 生产上线与二维码交付计划
+# 生产部署手册
 
-## 1. 核心原则
+本文档供新生产服务器部署时参照执行。开机和安全组、DNS 由人工完成。
 
-- **不要使用当前测试私钥上线。** 测试私钥已进入 Git，生产前必须重新生成一套生产密钥。
-- 私钥只放在安全生成机；服务器只放公钥。
-- 包装二维码使用 `https://a-lattafa.net/v/{token}`，扫码后跳转 `https://verify-lattafa.net/v/{token}`。
-- 域名一旦印刷，不可更换；服务器 IP 以后可以换。
-
-## 2. 生产服务器
-
-建议使用离沙特用户较近的海外节点。若继续使用中国大陆阿里云，两个域名必须完成 ICP 备案。
-
-最低配置可沿用 2 vCPU / 2 GB RAM / Ubuntu LTS。
-
-安全组只开放：
-
-| 端口 | 用途 |
-| --- | --- |
-| 22 | 管理 IP |
-| 80 | 证书申请、HTTP 跳转 |
-| 443 | 消费者扫码 |
-
-`8000` 不对外开放。
-
-## 3. 生产密钥
-
-在一台安全机器上生成，不要提交 Git：
-
-```bash
-python3 -m qr_verify init-keys --directory ~/qr-prod-keys
-chmod 700 ~/qr-prod-keys
-chmod 600 ~/qr-prod-keys/private.key
-```
-
-服务器只安装公钥：
+## 1. 目标架构
 
 ```text
-/etc/qr_verify/public.key
+消费者手机
+  -> https://a-lattafa.net/v/{token}
+  -> Caddy 302 / 浏览器跳转
+  -> https://verify-lattafa.net/v/{token}
+  -> Caddy 127.0.0.1:8000
+  -> Python + SQLite / PM2
 ```
 
-私钥需要做加密备份。
+- 防伪码是 Ed25519 签名 token，服务器无需预先保存未扫码的码。
+- 生产服务器只放公钥；私钥留在本地笔记本并离线用于生成二维码。
+- 数据库只保存已实际扫码 token 的 SHA-256、商品/批次、计数和撤销状态。
+- 应用只监听 `127.0.0.1:8000`，公网只开 `80/443`，SSH 尽量限制来源 IP。
 
-## 4. 上线步骤
+## 2. 本地笔记本：生成生产密钥
 
-1. 准备生产 `products.json`，确认商品 ID、英文/阿文名。
-2. 新服务器安装依赖：`python3-cryptography`、`caddy`、`npm/PM2`。
-3. 部署代码到 `/opt/qr_verify`。
-4. 安装生产公钥和商品目录。
-5. 使用 `deploy/Caddyfile.example`，确认域名是 `a-lattafa.net` / `verify-lattafa.net`。
-6. 运行 `deploy/install-pm2.sh`。
-7. 将两个域名 A 记录切到生产 IP：
-   - `a-lattafa.net`
-   - `verify-lattafa.net`
-8. 等证书签发后验证。
+这一步人工在可信笔记本执行。不要在聊天、Git、邮件、普通云盘里保存私钥。
 
-验证项：
+```bash
+cd /path/to/qr_verify
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r requirements.txt
+
+KEY_DIR="$HOME/qr-prod-keys"
+test ! -e "$KEY_DIR"
+python3 -m qr_verify init-keys --directory "$KEY_DIR"
+chmod 700 "$KEY_DIR"
+chmod 600 "$KEY_DIR/private.key"
+```
+
+确认公钥：
+
+```bash
+cat "$KEY_DIR/public.key"
+```
+
+只有 `public.key` 需要传到生产服务器：
+
+```bash
+scp "$KEY_DIR/public.key" root@PROD_SERVER_IP:/tmp/qr-verify-public.key
+```
+
+`private.key` 保留在笔记本，用于离线生成印刷二维码。生产启动后建议再复制一份到加密离线备份介质。
+
+## 3. 生产服务器基础配置
+
+用 Ubuntu LTS。以下命令默认 root。
+
+```bash
+apt-get update
+apt-get install -y --no-install-recommends git python3 python3-venv python3-cryptography caddy npm cron
+command -v pm2 >/dev/null 2>&1 || npm install -g pm2
+```
+
+开启 2 GB swap：
+
+```bash
+if [[ ! -f /swapfile ]]; then
+  fallocate -l 2G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+fi
+swapon /swapfile 2>/dev/null || true
+grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+```
+
+可选，让系统优先用内存：
+
+```bash
+echo 'vm.swappiness=10' > /etc/sysctl.d/99-qr-verify.conf
+sysctl -p /etc/sysctl.d/99-qr-verify.conf
+```
+
+## 4. 安装配置与代码
+
+在服务器获取代码：
+
+```bash
+rm -rf /root/qr_verify-src
+git clone https://github.com/SherwinKing/qr_verify.git /root/qr_verify-src
+cd /root/qr_verify-src
+```
+
+人工创建并检查商品目录 `/etc/qr_verify/products.json`。格式示例见仓库 `examples/products.json`。确认生产商品 ID 后，不要随意复用已印刷商品 ID。
+
+安装公钥：
+
+```bash
+install -d -o root -g root -m 0750 /etc/qr_verify
+install -o root -g root -m 0640 /tmp/qr-verify-public.key /etc/qr_verify/public.key
+rm -f /tmp/qr-verify-public.key
+```
+
+确认 Caddy 配置：
+
+```bash
+install -o root -g root -m 0644 deploy/Caddyfile.example /etc/caddy/Caddyfile
+```
+
+`deploy/Caddyfile.example` 已配置 `a-lattafa.net` 和 `verify-lattafa.net`，两个站点都反代 `127.0.0.1:8000`。
+
+部署应用并启动 PM2：
+
+```bash
+./deploy/install-pm2.sh
+```
+
+脚本会创建 `qrverify` 系统用户，代码部署到 `/opt/qr_verify`，创建 SQLite/日志目录，注册 PM2 开机启动，安装 SQLite 备份 cron，并重启 Caddy。
+
+检查：
+
+```bash
+pm2 status
+pm2 logs qr-verify --lines 50
+systemctl status caddy --no-pager
+ss -ltnp | grep -E ':(80|443|8000)\b'
+```
+
+`8000` 必须只显示 `127.0.0.1`，不能是 `0.0.0.0`。
+
+## 5. DNS 与 HTTPS
+
+人工在 DNS 服务商把两条 A 记录指向生产 ECS 公网 IP：
+
+| 域名 | 类型 | 值 |
+| --- | --- | --- |
+| `a-lattafa.net` | A | 生产 ECS IP |
+| `verify-lattafa.net` | A | 生产 ECS IP |
+
+Caddy 通过 80 端口申请证书，443 提供服务。证书签出后检查：
 
 ```bash
 curl -fsS https://a-lattafa.net/healthz
 curl -fsS https://verify-lattafa.net/healthz
+curl -I http://a-lattafa.net
 ```
 
-再用一个测试码检查：
+HTTP 应跳转 HTTPS。
 
-- 第一次扫码：Authentic / Safe；
-- 第二次扫码：Scan History Warning；
-- 修改 token：Verification Failed。
+## 6. 验证业务闭环
 
-## 5. 生产数据
+在本地笔记本用生产私钥生成一个不印刷的测试码：
 
-生产环境使用新的空 SQLite 数据库：
+```bash
+cd /path/to/qr_verify
+source .venv/bin/activate
+QR_PRIVATE_KEY="$HOME/qr-prod-keys/private.key" \
+QR_PUBLIC_BASE_URL=https://a-lattafa.net \
+./scripts/generate-qr.sh 1 900002 999
+```
+
+打开输出目录里的 URL 或 SVG，用手机验证：
+
+1. 第一次扫码显示首次验证页面。
+2. 第二次扫码显示累计次数/风险提示。
+3. 修改 token 后显示 Verification Failed。
+4. 重复刷新只增加一次计数。
+
+测试码不要交给印刷厂。如需撤销测试码，见第 9 节。
+
+## 7. 二维码批量生成与印刷交付
+
+全部在本地笔记本离线执行：
+
+```bash
+source .venv/bin/activate
+QR_PRIVATE_KEY="$HOME/qr-prod-keys/private.key" \
+QR_PUBLIC_BASE_URL=https://a-lattafa.net \
+./scripts/generate-qr.sh 10000 2027001 42
+```
+
+参数顺序：
+
+```text
+./scripts/generate-qr.sh quantity batch-id product-id
+```
+
+限制：
+
+- `product-id`：0–65535
+- `batch-id`：0–4294967295，必须全局不重复
+- 输出目录在 `out/batch-<batch-id>-<timestamp>/`
+
+交付印刷厂只需要该批次的 `codes.csv`、`svg/` 和一个样例。不要给私钥、公钥、数据库或仓库。
+
+交印刷厂前要求实物打样：
+
+- 实际包装尺寸、留白、黑白对比；
+- iPhone 和 Android 都能扫码；
+- 扫码结果最终落在 `verify-lattafa.net`；
+- 样码首次/重复页面正常。
+
+## 8. SQLite 自动备份
+
+数据库路径：
 
 ```text
 /var/lib/qr_verify/qr_verify.sqlite3
 ```
 
-不要把测试机的扫码历史复制到生产。
+`deploy/install-pm2.sh` 会安装 `/usr/local/sbin/qr-verify-backup`，并添加每日 UTC 03:15 cron。备份使用 SQLite online backup，服务不用停机；本机保留 7 天。
 
-上线后配置每日备份，备份文件放到服务器外并加密。恢复流程至少演练一次。
-
-## 6. 二维码批量生成
-
-在安全机器上准备环境：
+检查：
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python3 -m pip install -r requirements.txt
+ls -lh /var/backups/qr_verify
+cat /etc/cron.d/qr-verify-backup
 ```
 
-生成生产批次：
+手工备份：
 
 ```bash
-QR_PRIVATE_KEY=~/qr-prod-keys/private.key \
-QR_PUBLIC_BASE_URL=https://a-lattafa.net \
-./scripts/generate-qr.sh 10000 2027001 42
+/usr/local/sbin/qr-verify-backup
 ```
 
-规则：
+把至少一份备份复制到服务器外。示例：
 
-- `batch-id` 不重复；
-- 每批记录日期、商品、数量、CSV/SVG 路径；
-- 生成是离线的，不会写入服务器数据库；
-- CSV 和 SVG 包含可用防伪 URL，必须保密保存。
+```bash
+rsync -av /var/backups/qr_verify/ backup-user@backup-host:/path/to/qr-verify-backups/
+```
 
-## 7. 交给印刷厂
+恢复：
 
-只交付：
+```bash
+pm2 stop qr-verify
+cp /var/lib/qr_verify/qr_verify.sqlite3 /var/lib/qr_verify/qr_verify.sqlite3.broken
+gunzip -c /var/backups/qr_verify/qr_verify-YYYYMMDDTHHMMSSZ.sqlite3.gz \
+  > /var/lib/qr_verify/qr_verify.sqlite3
+chown qrverify:qrverify /var/lib/qr_verify/qr_verify.sqlite3
+chmod 0640 /var/lib/qr_verify/qr_verify.sqlite3
+rm -f /var/lib/qr_verify/qr_verify.sqlite3-wal \
+      /var/lib/qr_verify/qr_verify.sqlite3-shm
+pm2 start qr-verify
+```
 
-- CSV；
-- SVG 或后续转换的印刷 PDF；
-- 一个样例 URL 供打样测试。
+上线前至少做一次恢复演练。
 
-不要交付私钥、公钥、数据库或仓库。
+## 9. 撤销单个码
 
-印刷要求：
+把被撤销码的完整 token 保存到安全位置，然后在生产服务器执行：
 
-- 二维码留白充足；
-- 黑白高对比；
-- 实际包装尺寸打样；
-- 用 iPhone 和 Android 各扫描一次；
-- 确认跳转到 `verify-lattafa.net`。
+```bash
+cd /opt/qr_verify
+sudo -u qrverify env QR_VERIFY_DB=/var/lib/qr_verify/qr_verify.sqlite3 \
+  /usr/bin/python3 -m qr_verify revoke \
+  --db /var/lib/qr_verify/qr_verify.sqlite3 \
+  --token TOKEN
+```
 
-## 8. 上线检查清单
+撤销后该 token 验证失败。从未扫码的码也可以撤销；撤销记录单独保存，不要求该码已有扫描记录。
 
-- 生产密钥已重新生成；
-- 测试私钥未用于生产；
-- 服务器只有公钥；
-- SQLite 是新库；
-- HTTPS 证书正常；
-- 80 自动跳 443；
-- 8000 未暴露公网；
-- 三种页面状态测试通过；
-- 每日备份和恢复演练完成；
-- 印刷厂样码已实测。
+## 10. Aliyun 快照与磁盘
+
+建议开启系统盘每日快照，保留 7 天。阿里云每区域通常有约 5 GB 免费快照容量；超过部分按快照存储计费。按当前数据量成本通常很低，具体以控制台价格为准。
+
+快照保护整机，但不能替代数据库异地备份。生产必须继续保留 SQLite 服务器外备份。
+
+定期确认磁盘：
+
+```bash
+df -h /
+du -sh /var/lib/qr_verify /var/backups/qr_verify /var/log/qr_verify
+```
+
+磁盘监控和报警可在核心生产稳定后单独增加。
+
+## 11. 运维常用命令
+
+```bash
+pm2 status
+pm2 restart qr-verify --update-env
+pm2 logs qr-verify --lines 100
+pm2 save
+
+systemctl restart caddy
+journalctl -u caddy -n 100 --no-pager
+free -h
+swapon --show
+```
+
+## 12. 上线前最终清单
+
+- 生产密钥是在本地笔记本新生成的，测试私钥未用于生产；
+- 服务器只有 `public.key`，没有 `private.key`；
+- `/etc/qr_verify/products.json` 商品 ID 和商品信息已人工确认；
+- 生产 SQLite 是空库，没有复制测试扫码记录；
+- PM2 开机自启，Caddy 正常；
+- `8000` 只监听本机；
+- 两个域名 HTTPS 正常；
+- 首次、重复、篡改 token 三种页面测试通过；
+- 扫码计数一次只加 1；
+- SQLite 本机自动备份和服务器外备份可用，恢复演练完成；
+- 印刷厂样码实测通过；
+- 生产批次号分配规则和归档文件已记录。
